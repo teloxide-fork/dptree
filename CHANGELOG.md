@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## unreleased
 
+## 0.7.0 - 2026-12-01
+
 ### Added
 
  - `case!` supports nested patterns, named field patterns, and `..` without changing the payloads of existing forms ([PR #31](https://github.com/teloxide/dptree/pull/31)).
