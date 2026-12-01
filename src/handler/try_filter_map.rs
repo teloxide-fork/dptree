@@ -139,7 +139,7 @@ mod tests {
                 .dispatch(deps![])
                 .await;
 
-            assert_eq!(result, ControlFlow::Break(Ok(123)));
+            assert_eq!(result.break_value(), Some(Ok(123)));
         }
 
         async fn ok_none_continues_to_next_branch() {
@@ -157,7 +157,7 @@ mod tests {
                 .dispatch(deps![])
                 .await;
 
-            assert_eq!(result, ControlFlow::Break(Err("nope")));
+            assert_eq!(result.break_value(), Some(Err("nope")));
         }
 
         async fn async_variant() {
@@ -168,7 +168,7 @@ mod tests {
             .dispatch(deps![])
             .await;
 
-            assert_eq!(result, ControlFlow::Break(Ok(123)));
+            assert_eq!(result.break_value(), Some(Ok(123)));
         }
     }
 }

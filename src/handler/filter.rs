@@ -111,7 +111,7 @@ mod tests {
             .dispatch(input)
             .await;
 
-            assert!(result == ControlFlow::Break(output));
+            assert_eq!(result.break_value(), Some(output));
         }
 
         async fn test_and_then_filter() {
@@ -135,7 +135,7 @@ mod tests {
             .dispatch(deps![input])
             .await;
 
-            assert!(result == ControlFlow::Break(output));
+            assert_eq!(result.break_value(), Some(output));
         }
     }
 }

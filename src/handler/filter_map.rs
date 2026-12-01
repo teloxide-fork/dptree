@@ -120,7 +120,7 @@ mod tests {
                 .dispatch(deps![])
                 .await;
 
-            assert!(result == ControlFlow::Break(value));
+            assert_eq!(result.break_value(), Some(value));
         }
 
         async fn test_none() {
@@ -129,7 +129,7 @@ mod tests {
                 .dispatch(deps![])
                 .await;
 
-            assert!(result == ControlFlow::Continue(crate::deps![]));
+            assert!(matches!(result, ControlFlow::Continue(deps) if deps.same_types(&crate::deps![])));
         }
     }
 }
