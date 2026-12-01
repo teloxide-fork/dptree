@@ -36,16 +36,23 @@ async fn main() {
         .branch(set_value_handler())
         .branch(print_value_handler());
 
-    repl(dispatcher, store).await
+    repl(dispatcher, store, std::io::stdin().lock(), std::io::stdout()).await
 }
 
-async fn repl(dispatcher: Handler<'static, String>, store: Arc<AtomicI32>) -> ! {
+async fn repl(
+    dispatcher: Handler<'static, String>,
+    store: Arc<AtomicI32>,
+    mut input: impl std::io::BufRead,
+    mut output: impl Write,
+) {
     loop {
-        print!(">> ");
-        std::io::stdout().flush().unwrap();
+        write!(output, ">> ").unwrap();
+        output.flush().unwrap();
 
         let mut cmd = String::new();
-        std::io::stdin().read_line(&mut cmd).unwrap();
+        if input.read_line(&mut cmd).unwrap() == 0 {
+            return;
+        }
 
         let strs = cmd.trim().split(' ').collect::<Vec<_>>();
         let event = Event::parse(strs.as_slice());
@@ -58,8 +65,17 @@ async fn repl(dispatcher: Handler<'static, String>, store: Arc<AtomicI32>) -> ! 
             _ => "Unknown command".to_string(),
         };
 
-        println!("{}", out);
+        writeln!(output, "{}", out).unwrap();
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn repl_stops_at_end_of_input() {
+    let expected = b">> Pong\n>> ";
+    let mut output = [0; b">> Pong\n>> ".len()];
+    repl(ping_handler(), Arc::new(AtomicI32::new(0)), &b"ping\n"[..], output.as_mut_slice()).await;
+    assert_eq!(&output, expected);
 }
 
 #[derive(Copy, Clone, Debug)]

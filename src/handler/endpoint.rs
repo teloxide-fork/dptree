@@ -1,7 +1,7 @@
+use super::core::from_fn_with_flow;
 use crate::{
     description,
     di::Injectable,
-    from_fn_with_description,
     send::{MaybeSend, MaybeSync},
     Handler, HandlerDescription, HandlerSignature,
 };
@@ -25,7 +25,7 @@ where
 {
     let f = Arc::new(f);
 
-    from_fn_with_description(
+    from_fn_with_flow(
         Descr::endpoint(),
         move |x, _cont| {
             let f = Arc::clone(&f);
@@ -40,6 +40,7 @@ where
             conditional_outcomes: BTreeSet::default(),
             continues: false,
         },
+        false,
     )
 }
 

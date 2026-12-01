@@ -15,16 +15,16 @@
 //!         .branch(not_found_handler());
 //!
 //!     assert_eq!(
-//!         web_server.dispatch(dptree::deps!["/smile"]).await,
-//!         ControlFlow::Break("🙃".to_owned())
+//!         web_server.dispatch(dptree::deps!["/smile"]).await.break_value(),
+//!         Some("🙃".to_owned())
 //!     );
 //!     assert_eq!(
-//!         web_server.dispatch(dptree::deps!["/sqrt 16"]).await,
-//!         ControlFlow::Break("4".to_owned())
+//!         web_server.dispatch(dptree::deps!["/sqrt 16"]).await.break_value(),
+//!         Some("4".to_owned())
 //!     );
 //!     assert_eq!(
-//!         web_server.dispatch(dptree::deps!["/lol"]).await,
-//!         ControlFlow::Break("404 Not Found".to_owned())
+//!         web_server.dispatch(dptree::deps!["/lol"]).await.break_value(),
+//!         Some("404 Not Found".to_owned())
 //!     );
 //! }
 //!
@@ -89,6 +89,19 @@ pub use handler::*;
 ///  - For `Enum::MyVariant(param1, ..., paramN)` and `Enum::MyVariant { param1,
 ///    ..., paramN }`, the payload is `(param1, ..., paramN)` (where `N`>1).
 ///
+/// Paths may start with `::`, and type arguments may use turbofish syntax on
+/// the enum or the variant. A typed unit variant injects the matching value;
+/// an untyped standalone unit variant only filters.
+///
+/// ```
+/// use dptree::{case, Handler};
+///
+/// let _: Handler<u8> = case![Some::<u8>(v)].endpoint(|v: u8| async move { v });
+/// let _: Handler<Option<u8>> = case![::core::option::Option::<u8>::None]
+///     .endpoint(|v: Option<u8>| async move { v });
+/// let _: Handler<()> = case![::core::cmp::Ordering::Equal].endpoint(|| async {});
+/// ```
+///
 /// Tuple-like and struct-like patterns may also destructure structs and nested
 /// variants. At each level, payloads are collected in the order written:
 ///
@@ -135,56 +148,81 @@ pub use handler::*;
 ///     );
 ///
 /// assert_eq!(
-///     h.dispatch(dptree::deps![Command::Meow]).await,
-///     ControlFlow::Break("Meow!".to_owned())
+///     h.dispatch(dptree::deps![Command::Meow]).await.break_value(),
+///     Some("Meow!".to_owned())
 /// );
 /// assert_eq!(
-///     h.dispatch(dptree::deps![Command::Add(1, 2)]).await,
-///     ControlFlow::Break("3".to_owned())
+///     h.dispatch(dptree::deps![Command::Add(1, 2)]).await.break_value(),
+///     Some("3".to_owned())
 /// );
 /// assert_eq!(
-///     h.dispatch(dptree::deps![Command::Repeat { times: Some(2) }]).await,
-///     ControlFlow::Break("Meow!Meow!".to_owned())
+///     h.dispatch(dptree::deps![Command::Repeat { times: Some(2) }]).await.break_value(),
+///     Some("Meow!Meow!".to_owned())
 /// );
+/// # }
+/// ```
+///
+/// The macro works even when `matches!`, `Some`, and `None` are shadowed:
+///
+/// ```
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() {
+/// use dptree::{case, deps, Handler};
+/// #[allow(unused_macros)]
+/// macro_rules! matches { ($($tt:tt)*) => { compile_error!("local matches!") }; }
+/// #[derive(Clone)]
+/// enum Choice { Some(u8), None }
+/// use Choice::{Some, None};
+///
+/// let empty: Handler<_> = case![Choice::None].endpoint(|| async { 0 });
+/// let payload: Handler<_> = case![Choice::Some(n)].endpoint(|n: u8| async move { n });
+/// assert_eq!(empty.dispatch(deps![None]).await.break_value(), ::core::option::Option::Some(0));
+/// assert_eq!(payload.dispatch(deps![Some(42)]).await.break_value(), ::core::option::Option::Some(42));
+/// assert!(payload.dispatch(deps![None]).await.is_continue());
 /// # }
 /// ```
 ///
 /// [`examples/purchase.rs`]: https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/purchase.rs
 #[macro_export]
 macro_rules! case {
+    (:: $($variant:ident)::+) => {
+        $crate::filter(|x| ::core::matches!(x, ::$($variant)::+))
+    };
     ($($variant:ident)::+) => {
-        $crate::filter(|x| matches!(x, $($variant)::+))
+        $crate::filter(|x| ::core::matches!(x, $($variant)::+))
     };
     ($($variant:ident)::+ ($param:ident)) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+($param) => Some($param),
-            _ => None,
+            $($variant)::+($param) => ::core::option::Option::Some($param),
+            _ => ::core::option::Option::None,
         })
     };
     ($($variant:ident)::+ ($($param:ident),+ $(,)?)) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+($($param),+) => Some(($($param),+ ,)),
-            _ => None,
+            $($variant)::+($($param),+) => ::core::option::Option::Some(($($param),+ ,)),
+            _ => ::core::option::Option::None,
         })
     };
     ($($variant:ident)::+ {$param:ident}) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+{$param} => Some($param),
-            _ => None,
+            $($variant)::+{$param} => ::core::option::Option::Some($param),
+            _ => ::core::option::Option::None,
         })
     };
     ($($variant:ident)::+ {$($param:ident),+ $(,)?}) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+ { $($param),+ } => Some(($($param),+ ,)),
-            _ => None,
+            $($variant)::+ { $($param),+ } => ::core::option::Option::Some(($($param),+ ,)),
+            _ => ::core::option::Option::None,
         })
     };
     ($($pattern:tt)+) => {
         $crate::filter_map(|x| {
             #[allow(unreachable_patterns)]
             match x {
-                $($pattern)+ => Some($crate::__case_payload!(@fields scalar [] $($pattern)+)),
-                _ => None,
+                $($pattern)+ => ::core::option::Option::Some(
+                    $crate::__case_payload!(@fields scalar [] $($pattern)+)
+                ),
+                _ => ::core::option::Option::None,
             }
         })
     };
@@ -203,25 +241,34 @@ macro_rules! __case_payload {
         $crate::__case_payload!(@fields tuple [$($items,)*] $($($tail)*)?)
     };
 
-    (@fields $shape:ident $items:tt $($path:ident)::+ ($($fields:tt)*) $($tail:tt)*) => {
+    (@fields $shape:ident $items:tt $key:ident : $($tail:tt)+) => {
+        $crate::__case_payload!(@fields $shape $items $($tail)+)
+    };
+    (@fields $shape:ident $items:tt :: $first:ident $($tail:tt)*) => {
+        $crate::__case_payload!(@path $shape $items [::$first] $($tail)*)
+    };
+    (@fields $shape:ident $items:tt $first:ident $($tail:tt)*) => {
+        $crate::__case_payload!(@path $shape $items [$first] $($tail)*)
+    };
+
+    // Accumulate path segments and type arguments before extracting the payload.
+    (@path $shape:ident $items:tt [$($path:tt)+] :: $next:ident $($tail:tt)*) => {
+        $crate::__case_payload!(@path $shape $items [$($path)+ :: $next] $($tail)*)
+    };
+    (@path $shape:ident $items:tt [$($path:tt)+] ::<$($ty:ty),+ $(,)?> $($tail:tt)*) => {
+        $crate::__case_payload!(@path $shape $items [$($path)+ ::<$($ty),+>] $($tail)*)
+    };
+    (@path $shape:ident $items:tt [$($path:tt)+] ($($fields:tt)*) $($tail:tt)*) => {
         $crate::__case_payload!(@push $shape $items
             [$crate::__case_payload!(@fields scalar [] $($fields)*)] $($tail)*)
     };
-    (@fields $shape:ident $items:tt $($path:ident)::+ {$($fields:tt)*} $($tail:tt)*) => {
+    (@path $shape:ident $items:tt [$($path:tt)+] {$($fields:tt)*} $($tail:tt)*) => {
         $crate::__case_payload!(@push $shape $items
             [$crate::__case_payload!(@fields scalar [] $($fields)*)] $($tail)*)
     };
 
-    // Require a comma or the end of the group after a leaf, so a path prefix
-    // doesn't consume a named field or a typed unit variant.
-    (@fields $shape:ident $items:tt $($path:ident)::+ ::<$($ty:ty),+ $(,)?> $(, $($tail:tt)*)?) => {
-        $crate::__case_payload!(@push $shape $items [$($path)::+ ::<$($ty),+>] $(, $($tail)*)?)
-    };
-    (@fields $shape:ident $items:tt $($value:ident)::+ $(, $($tail:tt)*)?) => {
-        $crate::__case_payload!(@push $shape $items [$($value)::+] $(, $($tail)*)?)
-    };
-    (@fields $shape:ident $items:tt $key:ident : $($tail:tt)+) => {
-        $crate::__case_payload!(@fields $shape $items $($tail)+)
+    (@path $shape:ident $items:tt [$($path:tt)+] $(, $($tail:tt)*)?) => {
+        $crate::__case_payload!(@push $shape $items [$($path)+] $(, $($tail)*)?)
     };
 
     (@push $shape:ident [$($items:expr,)*] [$value:expr], $($tail:tt)*) => {
@@ -302,7 +349,7 @@ mod tests {
             let input = State::A;
             let h: crate::Handler<_> = case![State::A].endpoint(|| async move { 123 });
 
-            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(123));
+            assert_eq!(h.dispatch(crate::deps![input]).await.break_value(), Some(123));
             assert!(matches!(h.dispatch(crate::deps![State::Other]).await, ControlFlow::Continue(_)));
         }
 
@@ -313,7 +360,7 @@ mod tests {
                 123
             });
 
-            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(123));
+            assert_eq!(h.dispatch(crate::deps![input]).await.break_value(), Some(123));
             assert!(matches!(h.dispatch(crate::deps![State::Other]).await, ControlFlow::Continue(_)));
         }
 
@@ -324,7 +371,7 @@ mod tests {
                 123
             });
 
-            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(123));
+            assert_eq!(h.dispatch(crate::deps![input]).await.break_value(), Some(123));
             assert!(matches!(h.dispatch(crate::deps![State::Other]).await, ControlFlow::Continue(_)));
         }
 
@@ -337,7 +384,7 @@ mod tests {
                     123
                 });
 
-            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(123));
+            assert_eq!(h.dispatch(crate::deps![input]).await.break_value(), Some(123));
             assert!(matches!(h.dispatch(crate::deps![State::Other]).await, ControlFlow::Continue(_)));
         }
 
@@ -348,7 +395,7 @@ mod tests {
                 123
             });
 
-            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(123));
+            assert_eq!(h.dispatch(crate::deps![input]).await.break_value(), Some(123));
             assert!(matches!(h.dispatch(crate::deps![State::Other]).await, ControlFlow::Continue(_)));
         }
 
@@ -360,7 +407,7 @@ mod tests {
                 123
             });
 
-            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(123));
+            assert_eq!(h.dispatch(crate::deps![input]).await.break_value(), Some(123));
             assert!(matches!(h.dispatch(crate::deps![State::Other]).await, ControlFlow::Continue(_)));
         }
 
@@ -373,7 +420,7 @@ mod tests {
                     123
                 });
 
-            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(123));
+            assert_eq!(h.dispatch(crate::deps![input]).await.break_value(), Some(123));
             assert!(matches!(h.dispatch(crate::deps![State::Other]).await, ControlFlow::Continue(_)));
         }
 
@@ -399,7 +446,7 @@ mod tests {
                 (Dialogue::ReceiveAge { full_name: "Ada".to_owned() }, "Ada"),
                 (Dialogue::ReceiveLocation { full_name: "Ada".to_owned(), age: 37 }, "Ada: 37"),
             ] {
-                assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(expected.to_owned()));
+                assert_eq!(h.dispatch(crate::deps![input]).await.break_value(), Some(expected.to_owned()));
             }
         }
 
@@ -409,8 +456,8 @@ mod tests {
             let dispatch = |input| h.dispatch(crate::deps![input]);
 
             assert_eq!(
-                dispatch(Nested::Tuple(State::C(42, "answer"), Some(State::A))).await,
-                ControlFlow::Break(((42, "answer"), State::A)),
+                dispatch(Nested::Tuple(State::C(42, "answer"), Some(State::A))).await.break_value(),
+                Some(((42, "answer"), State::A)),
             );
             assert!(matches!(
                 dispatch(Nested::Tuple(State::C(42, "answer"), Some(State::Other))).await,
@@ -420,8 +467,8 @@ mod tests {
             let h: crate::Handler<_> = case![Nested::Tuple(State::B(n,), ..)]
                 .endpoint(|payload: ((i32,),)| async move { payload });
             assert_eq!(
-                h.dispatch(crate::deps![Nested::Tuple(State::B(42), None)]).await,
-                ControlFlow::Break(((42,),)),
+                h.dispatch(crate::deps![Nested::Tuple(State::B(42), None)]).await.break_value(),
+                Some(((42,),)),
             );
         }
 
@@ -430,12 +477,12 @@ mod tests {
                 case![Nested::Named { inner: Named { state: State::B(n), .. }, flag: enabled }]
                     .endpoint(|payload: ((i32,), bool)| async move { payload });
             let input = Nested::Named { inner: Named { state: State::B(42), count: 5 }, flag: true };
-            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(((42,), true)));
+            assert_eq!(h.dispatch(crate::deps![input]).await.break_value(), Some(((42,), true)));
 
             let h: crate::Handler<_> =
                 case![Named { count: n, .. }].endpoint(|payload: (u8,)| async move { payload });
             let input = Named { state: State::Other, count: 5 };
-            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break((5,)));
+            assert_eq!(h.dispatch(crate::deps![input]).await.break_value(), Some((5,)));
         }
 
         async fn handler_typed_unit_variant() {
@@ -443,8 +490,8 @@ mod tests {
                 .endpoint(|payload: (Option<Result<u8, u16>>, i32)| async move { payload });
 
             assert_eq!(
-                h.dispatch(crate::deps![Nested::Maybe(None, 42)]).await,
-                ControlFlow::Break((None, 42)),
+                h.dispatch(crate::deps![Nested::Maybe(None, 42)]).await.break_value(),
+                Some((None, 42)),
             );
             assert!(matches!(
                 h.dispatch(crate::deps![Nested::Maybe(Some(Ok(5)), 42)]).await,
@@ -453,16 +500,16 @@ mod tests {
 
             let h: crate::Handler<_> = case![Option::None::<u8>]
                 .endpoint(|payload: Option<u8>| async move { payload });
-            assert_eq!(h.dispatch(crate::deps![None::<u8>]).await, ControlFlow::Break(None));
+            assert_eq!(h.dispatch(crate::deps![None::<u8>]).await.break_value(), Some(None));
         }
 
         async fn handler_tuple_rest_and_empty_payload() {
             let h: crate::Handler<_> =
                 case![Nested::Rest(.., n)].endpoint(|payload: (i32,)| async move { payload });
-            assert_eq!(h.dispatch(crate::deps![Nested::Rest((), (), 3)]).await, ControlFlow::Break((3,)));
+            assert_eq!(h.dispatch(crate::deps![Nested::Rest((), (), 3)]).await.break_value(), Some((3,)));
 
             let h: crate::Handler<_> = case![Nested::Rest(..)].endpoint(|(): ()| async { 42 });
-            assert_eq!(h.dispatch(crate::deps![Nested::Rest((), (), 3)]).await, ControlFlow::Break(42));
+            assert_eq!(h.dispatch(crate::deps![Nested::Rest((), (), 3)]).await.break_value(), Some(42));
         }
     }
 }

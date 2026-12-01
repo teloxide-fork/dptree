@@ -76,6 +76,26 @@ use crate::Type;
 /// assert_eq!(container.get(), Arc::new(10_i32));
 /// ```
 ///
+/// Dependency values must implement `Send + Sync + 'static` on all targets,
+/// including `wasm32`. A handler can capture an `Rc` on `wasm32`, but cannot
+/// store it in the dependency map or inject it as a handler argument.
+///
+/// ```compile_fail
+/// use dptree::di::DependencyMap;
+/// use std::rc::Rc;
+///
+/// DependencyMap::new().insert(Rc::new(42));
+/// ```
+///
+/// Maps do not implement `PartialEq`: the erased dependency values cannot
+/// generally be compared. Use [`Self::same_types`] to compare their type sets.
+///
+/// ```compile_fail
+/// use dptree::deps;
+///
+/// assert_eq!(deps![false], deps![true]);
+/// ```
+///
 /// When a value is not found within the container, it will panic:
 ///
 /// ```should_panic
@@ -110,15 +130,16 @@ impl Debug for Dependency {
     }
 }
 
-impl PartialEq for DependencyMap {
-    fn eq(&self, other: &Self) -> bool {
-        let keys1 = self.map.keys();
-        let keys2 = other.map.keys();
-        keys1.len() == keys2.len() && keys1.zip(keys2).all(|(k1, k2)| k1 == k2)
-    }
-}
-
 impl DependencyMap {
+    /// Returns whether both maps contain exactly the same dependency types.
+    ///
+    /// Values are not compared. Use [`Self::get`] or [`Self::try_get`] to
+    /// compare individual values using their own equality implementations.
+    #[must_use]
+    pub fn same_types(&self, other: &Self) -> bool {
+        self.map.keys().eq(other.map.keys())
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -350,7 +371,7 @@ mod tests {
             assert_eq!(map.try_get::<f32>(), None);
         }
 
-        fn same_keys() {
+        fn same_types_ignores_values() {
             let mut map_bool1 = DependencyMap::new();
             let mut map_bool2 = DependencyMap::new();
             let map_empty = DependencyMap::new();
@@ -358,9 +379,10 @@ mod tests {
             map_bool1.insert(false);
             map_bool2.insert(true);
 
-            assert_eq!(map_bool1, map_bool2);
-            assert_ne!(map_bool1, map_empty);
-            assert_ne!(map_bool2, map_empty);
+            assert!(map_bool1.same_types(&map_bool2));
+            assert_ne!(map_bool1.get::<bool>(), map_bool2.get::<bool>());
+            assert!(!map_bool1.same_types(&map_empty));
+            assert!(!map_bool2.same_types(&deps![0_i32]));
         }
     }
 }

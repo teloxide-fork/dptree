@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## unreleased
 
+### Added
+
+ - `case!` supports absolute variant paths and turbofish syntax on the enum or variant.
+ - `DependencyMap::same_types()` explicitly compares the set of stored types.
+
+### Fixed
+
+ - [**BC**] Type checking no longer treats dependencies produced inside an isolated branch, or merely conditional continuation outcomes, as available to subsequent handlers. `HandlerSignature` outcomes now describe the continuation only.
+ - [**BC**] Branching off a handler that never calls its continuation now reports dead code, while filtered branches can fall through to a reachable fallback. `HandlerSignature::Other::continues` describes calls to the continuation, not returns of `ControlFlow::Continue`.
+ - `case!` no longer depends on the caller's `matches!`, `Some`, or `None` names.
+ - The `simple_dispatcher` and `state_machine` examples exit on EOF.
+ - Releases require successful native and wasm CI on the exact release commit.
+
+### Removed
+
+ - [**BC**] Removed `PartialEq` from `DependencyMap`: it compared types rather than values. Use `same_types()` for type sets or `get()` to compare individual values.
+
 ## 0.7.0 - 2026-12-01
 
 ### Added

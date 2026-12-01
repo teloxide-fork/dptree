@@ -18,17 +18,24 @@ async fn main() {
         .branch(inactive_handler())
         .branch(exit_handler());
 
-    repl(state, dispatcher).await
+    repl(state, dispatcher, std::io::stdin().lock(), std::io::stdout()).await
 }
 
-async fn repl(mut state: CommandState, dispatcher: Handler<'static, CommandState>) {
+async fn repl(
+    mut state: CommandState,
+    dispatcher: Handler<'static, CommandState>,
+    mut input: impl std::io::BufRead,
+    mut output: impl Write,
+) {
     loop {
-        println!("|| Current state is {}", state);
-        print!(">> ");
-        std::io::stdout().flush().unwrap();
+        writeln!(output, "|| Current state is {}", state).unwrap();
+        write!(output, ">> ").unwrap();
+        output.flush().unwrap();
 
         let mut cmd = String::new();
-        std::io::stdin().read_line(&mut cmd).unwrap();
+        if input.read_line(&mut cmd).unwrap() == 0 {
+            return;
+        }
 
         let str = cmd.trim();
         let event = Event::parse(str);
@@ -37,12 +44,12 @@ async fn repl(mut state: CommandState, dispatcher: Handler<'static, CommandState
             Some(event) => match dispatcher.dispatch(dptree::deps![event, state.clone()]).await {
                 ControlFlow::Break(new_state) => new_state,
                 ControlFlow::Continue(_) => {
-                    println!("There is no transition for the event");
+                    writeln!(output, "There is no transition for the event").unwrap();
                     continue;
                 }
             },
             _ => {
-                println!("Unknown event");
+                writeln!(output, "Unknown event").unwrap();
                 continue;
             }
         };
@@ -53,6 +60,15 @@ async fn repl(mut state: CommandState, dispatcher: Handler<'static, CommandState
 
         state = new_state;
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn repl_stops_at_end_of_input() {
+    const EXPECTED: &[u8] = b"|| Current state is Inactive\n>> || Current state is Active\n>> ";
+    let mut output = [0; EXPECTED.len()];
+    repl(CommandState::Inactive, inactive_handler(), &b"begin\n"[..], output.as_mut_slice()).await;
+    assert_eq!(output, EXPECTED);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

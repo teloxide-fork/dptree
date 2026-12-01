@@ -11,16 +11,16 @@ async fn main() {
         .branch(not_found_handler());
 
     assert_eq!(
-        web_server.dispatch(dptree::deps!["/smile"]).await,
-        ControlFlow::Break("🙃".to_owned())
+        web_server.dispatch(dptree::deps!["/smile"]).await.break_value(),
+        Some("🙃".to_owned())
     );
     assert_eq!(
-        web_server.dispatch(dptree::deps!["/sqrt 16"]).await,
-        ControlFlow::Break("4".to_owned())
+        web_server.dispatch(dptree::deps!["/sqrt 16"]).await.break_value(),
+        Some("4".to_owned())
     );
     assert_eq!(
-        web_server.dispatch(dptree::deps!["/lol"]).await,
-        ControlFlow::Break("404 Not Found".to_owned())
+        web_server.dispatch(dptree::deps!["/lol"]).await.break_value(),
+        Some("404 Not Found".to_owned())
     );
 }
 

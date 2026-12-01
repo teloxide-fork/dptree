@@ -14,6 +14,12 @@ dptree = { package = "dptree-fork", version = "0.7.0" }
 
 An implementation of the [chain (tree) of responsibility] pattern.
 
+To run the examples in your own project, also add Tokio with its runtime and macro features:
+
+```toml
+tokio = { version = "1", features = ["rt", "macros"] }
+```
+
 [[`examples/web_server.rs`](examples/web_server.rs)]
 ```rust
 use dptree::prelude::*;
@@ -21,7 +27,7 @@ use dptree::prelude::*;
 type WebHandler = Endpoint<'static, String>;
 
 #[rustfmt::skip]
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() {
     let web_server = dptree::entry()
         .branch(smiles_handler())
@@ -29,16 +35,16 @@ async fn main() {
         .branch(not_found_handler());
 
     assert_eq!(
-        web_server.dispatch(dptree::deps!["/smile"]).await,
-        ControlFlow::Break("🙃".to_owned())
+        web_server.dispatch(dptree::deps!["/smile"]).await.break_value(),
+        Some("🙃".to_owned())
     );
     assert_eq!(
-        web_server.dispatch(dptree::deps!["/sqrt 16"]).await,
-        ControlFlow::Break("4".to_owned())
+        web_server.dispatch(dptree::deps!["/sqrt 16"]).await.break_value(),
+        Some("4".to_owned())
     );
     assert_eq!(
-        web_server.dispatch(dptree::deps!["/lol"]).await,
-        ControlFlow::Break("404 Not Found".to_owned())
+        web_server.dispatch(dptree::deps!["/lol"]).await.break_value(),
+        Some("404 Not Found".to_owned())
     );
 }
 
