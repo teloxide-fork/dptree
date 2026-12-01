@@ -14,6 +14,7 @@ on:
         required: true
 
 permissions:
+  actions: read
   contents: write
 
 concurrency: release
@@ -26,15 +27,23 @@ jobs:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          ref: refs/heads/master
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify Rust CI for the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/verify-release-ci.sh
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
 
       # Use a prebuilt binary: cargo-release's MSRV is higher than old toolchains.
       - name: Install cargo-release
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-release
 
