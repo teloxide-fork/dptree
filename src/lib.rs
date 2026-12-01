@@ -62,7 +62,7 @@ pub mod send;
 
 pub use handler::*;
 
-/// Filters an enumeration, passing its payload forwards.
+/// Filters by a pattern, passing its payload forwards.
 ///
 /// This macro expands to a [`crate::Handler`] that acts on your enumeration
 /// type: if the enumeration is of a certain variant, the execution continues;
@@ -80,7 +80,7 @@ pub use handler::*;
 /// second and third cases, this macro results in [`crate::filter_map`] that
 /// passes the payload of `MyVariant` to the next handler if the match occurs.
 /// (This next handler can be an endpoint or a more complex one.) The payload
-/// format depend on the form of `MyVariant`:
+/// format depends on the form of `MyVariant`:
 ///
 ///  - For `Enum::MyVariant(param)` and `Enum::MyVariant { param }`, the payload
 ///    is `param`.
@@ -89,9 +89,25 @@ pub use handler::*;
 ///  - For `Enum::MyVariant(param1, ..., paramN)` and `Enum::MyVariant { param1,
 ///    ..., paramN }`, the payload is `(param1, ..., paramN)` (where `N`>1).
 ///
+/// Tuple-like and struct-like patterns may also destructure structs and nested
+/// variants. At each level, payloads are collected in the order written:
+///
+///  - An identifier contributes its bound value. In a named field `key: pattern`,
+///    the payload comes from `pattern`, not `key`.
+///  - A nested unit variant (such as `Other::Ready`) or typed unit variant
+///    (such as `None::<T>`) contributes that value. A standalone path without
+///    type arguments remains a filter that injects nothing.
+///  - A nested tuple-like or struct-like pattern contributes its own payload as
+///    one element; its tuple, if any, is not flattened into the outer tuple.
+///  - `..` contributes no element. A comma still makes the payload a tuple:
+///    `Variant(x, ..)` contributes `(x,)`, and `Variant(..)` contributes `()`.
+///
+/// For other Rust patterns, such as or-patterns or guards, use [`crate::filter`]
+/// or [`crate::filter_map`] directly.
+///
 /// ## Dependency requirements
 ///
-///  - Your enumeration `Enum`.
+///  - The type matched by the pattern.
 ///
 /// ## Examples
 ///
@@ -104,6 +120,7 @@ pub use handler::*;
 /// enum Command {
 ///     Meow,
 ///     Add(i32, i32),
+///     Repeat { times: Option<usize> },
 /// }
 ///
 /// let h: Handler<_> = dptree::entry()
@@ -111,6 +128,10 @@ pub use handler::*;
 ///     .branch(
 ///         dptree::case![Command::Add(x, y)]
 ///             .endpoint(|(x, y): (i32, i32)| async move { format!("{}", x + y) }),
+///     )
+///     .branch(
+///         dptree::case![Command::Repeat { times: Some(n) }]
+///             .endpoint(|n: usize| async move { "Meow!".repeat(n) }),
 ///     );
 ///
 /// assert_eq!(
@@ -121,10 +142,14 @@ pub use handler::*;
 ///     h.dispatch(dptree::deps![Command::Add(1, 2)]).await,
 ///     ControlFlow::Break("3".to_owned())
 /// );
+/// assert_eq!(
+///     h.dispatch(dptree::deps![Command::Repeat { times: Some(2) }]).await,
+///     ControlFlow::Break("Meow!Meow!".to_owned())
+/// );
 /// # }
 /// ```
 ///
-/// [`examples/purchase.rs`]: https://github.com/teloxide/teloxide/blob/master/examples/purchase.rs
+/// [`examples/purchase.rs`]: https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/purchase.rs
 #[macro_export]
 macro_rules! case {
     ($($variant:ident)::+) => {
@@ -154,6 +179,60 @@ macro_rules! case {
             _ => None,
         })
     };
+    ($($pattern:tt)+) => {
+        $crate::filter_map(|x| {
+            #[allow(unreachable_patterns)]
+            match x {
+                $($pattern)+ => Some($crate::__case_payload!(@fields scalar [] $($pattern)+)),
+                _ => None,
+            }
+        })
+    };
+}
+
+// Parse one comma-separated field at a time. A nested group starts a fresh
+// accumulator and contributes one expression to its parent, so nested tuples
+// retain their shape. `scalar` changes to `tuple` after the first comma, even
+// when that comma follows an ignored rest or is the last token.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __case_payload {
+    (@fields $shape:ident [$($items:expr,)*]) => { ($($items,)*) };
+
+    (@fields $shape:ident [$($items:expr,)*] .. $(, $($tail:tt)*)?) => {
+        $crate::__case_payload!(@fields tuple [$($items,)*] $($($tail)*)?)
+    };
+
+    (@fields $shape:ident $items:tt $($path:ident)::+ ($($fields:tt)*) $($tail:tt)*) => {
+        $crate::__case_payload!(@push $shape $items
+            [$crate::__case_payload!(@fields scalar [] $($fields)*)] $($tail)*)
+    };
+    (@fields $shape:ident $items:tt $($path:ident)::+ {$($fields:tt)*} $($tail:tt)*) => {
+        $crate::__case_payload!(@push $shape $items
+            [$crate::__case_payload!(@fields scalar [] $($fields)*)] $($tail)*)
+    };
+
+    // Require a comma or the end of the group after a leaf, so a path prefix
+    // doesn't consume a named field or a typed unit variant.
+    (@fields $shape:ident $items:tt $($path:ident)::+ ::<$($ty:ty),+ $(,)?> $(, $($tail:tt)*)?) => {
+        $crate::__case_payload!(@push $shape $items [$($path)::+ ::<$($ty),+>] $(, $($tail)*)?)
+    };
+    (@fields $shape:ident $items:tt $($value:ident)::+ $(, $($tail:tt)*)?) => {
+        $crate::__case_payload!(@push $shape $items [$($value)::+] $(, $($tail)*)?)
+    };
+    (@fields $shape:ident $items:tt $key:ident : $($tail:tt)+) => {
+        $crate::__case_payload!(@fields $shape $items $($tail)+)
+    };
+
+    (@push $shape:ident [$($items:expr,)*] [$value:expr], $($tail:tt)*) => {
+        $crate::__case_payload!(@fields tuple [$($items,)* $value,] $($tail)*)
+    };
+    (@push scalar [] [$value:expr]) => { $value };
+    (@push tuple [$($items:expr,)*] [$value:expr]) => { ($($items,)* $value,) };
+
+    ($($unsupported:tt)*) => {{
+        compile_error!("unsupported pattern in case!; use filter or filter_map for arbitrary Rust patterns")
+    }};
 }
 
 /// Conditionally applies `#[tokio::test]`/`#[test]` for native builds
@@ -194,6 +273,28 @@ mod tests {
         D { foo: i32 },
         E { foo: i32, bar: &'static str },
         Other,
+    }
+
+    #[derive(Clone)]
+    enum Dialogue {
+        Start,
+        GotNumber(i32),
+        ReceiveAge { full_name: String },
+        ReceiveLocation { full_name: String, age: u8 },
+    }
+
+    #[derive(Clone)]
+    enum Nested {
+        Tuple(State, Option<State>),
+        Named { inner: Named, flag: bool },
+        Maybe(Option<Result<u8, u16>>, i32),
+        Rest((), (), i32),
+    }
+
+    #[derive(Clone)]
+    struct Named {
+        state: State,
+        count: u8,
     }
 
     crate::cross_test! {
@@ -274,6 +375,94 @@ mod tests {
 
             assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(123));
             assert!(matches!(h.dispatch(crate::deps![State::Other]).await, ControlFlow::Continue(_)));
+        }
+
+        async fn handler_teloxide_dialogue_forms() {
+            let h: crate::Handler<_> = crate::entry()
+                .branch(case![Dialogue::Start].endpoint(|| async { "start".to_owned() }))
+                .branch(
+                    case![Dialogue::GotNumber(n)].endpoint(|n: i32| async move { n.to_string() }),
+                )
+                .branch(
+                    case![Dialogue::ReceiveAge { full_name }]
+                        .endpoint(|name: String| async move { name }),
+                )
+                .branch(
+                    case![Dialogue::ReceiveLocation { full_name, age }].endpoint(
+                        |(name, age): (String, u8)| async move { format!("{name}: {age}") },
+                    ),
+                );
+
+            for (input, expected) in [
+                (Dialogue::Start, "start"),
+                (Dialogue::GotNumber(42), "42"),
+                (Dialogue::ReceiveAge { full_name: "Ada".to_owned() }, "Ada"),
+                (Dialogue::ReceiveLocation { full_name: "Ada".to_owned(), age: 37 }, "Ada: 37"),
+            ] {
+                assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(expected.to_owned()));
+            }
+        }
+
+        async fn handler_nested_variants_preserve_tuple_shape() {
+            let h: crate::Handler<_> = case![Nested::Tuple(State::C(n, label), Some(State::A))]
+                .endpoint(|payload: ((i32, &'static str), State)| async move { payload });
+            let dispatch = |input| h.dispatch(crate::deps![input]);
+
+            assert_eq!(
+                dispatch(Nested::Tuple(State::C(42, "answer"), Some(State::A))).await,
+                ControlFlow::Break(((42, "answer"), State::A)),
+            );
+            assert!(matches!(
+                dispatch(Nested::Tuple(State::C(42, "answer"), Some(State::Other))).await,
+                ControlFlow::Continue(_),
+            ));
+
+            let h: crate::Handler<_> = case![Nested::Tuple(State::B(n,), ..)]
+                .endpoint(|payload: ((i32,),)| async move { payload });
+            assert_eq!(
+                h.dispatch(crate::deps![Nested::Tuple(State::B(42), None)]).await,
+                ControlFlow::Break(((42,),)),
+            );
+        }
+
+        async fn handler_nested_named_fields_and_rest() {
+            let h: crate::Handler<_> =
+                case![Nested::Named { inner: Named { state: State::B(n), .. }, flag: enabled }]
+                    .endpoint(|payload: ((i32,), bool)| async move { payload });
+            let input = Nested::Named { inner: Named { state: State::B(42), count: 5 }, flag: true };
+            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break(((42,), true)));
+
+            let h: crate::Handler<_> =
+                case![Named { count: n, .. }].endpoint(|payload: (u8,)| async move { payload });
+            let input = Named { state: State::Other, count: 5 };
+            assert_eq!(h.dispatch(crate::deps![input]).await, ControlFlow::Break((5,)));
+        }
+
+        async fn handler_typed_unit_variant() {
+            let h: crate::Handler<_> = case![Nested::Maybe(None::<Result<u8, u16>>, n)]
+                .endpoint(|payload: (Option<Result<u8, u16>>, i32)| async move { payload });
+
+            assert_eq!(
+                h.dispatch(crate::deps![Nested::Maybe(None, 42)]).await,
+                ControlFlow::Break((None, 42)),
+            );
+            assert!(matches!(
+                h.dispatch(crate::deps![Nested::Maybe(Some(Ok(5)), 42)]).await,
+                ControlFlow::Continue(_),
+            ));
+
+            let h: crate::Handler<_> = case![Option::None::<u8>]
+                .endpoint(|payload: Option<u8>| async move { payload });
+            assert_eq!(h.dispatch(crate::deps![None::<u8>]).await, ControlFlow::Break(None));
+        }
+
+        async fn handler_tuple_rest_and_empty_payload() {
+            let h: crate::Handler<_> =
+                case![Nested::Rest(.., n)].endpoint(|payload: (i32,)| async move { payload });
+            assert_eq!(h.dispatch(crate::deps![Nested::Rest((), (), 3)]).await, ControlFlow::Break((3,)));
+
+            let h: crate::Handler<_> = case![Nested::Rest(..)].endpoint(|(): ()| async { 42 });
+            assert_eq!(h.dispatch(crate::deps![Nested::Rest((), (), 3)]).await, ControlFlow::Break(42));
         }
     }
 }

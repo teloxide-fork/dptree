@@ -37,6 +37,25 @@ use crate::Type;
 /// requested, it will panic. However, you can use [`crate::type_check`] to make
 /// sure that all types are provided _before_ executing a particular handler.
 ///
+/// Lookup uses the exact type inserted. If your handler takes
+/// `Arc<dyn MyTrait + Send + Sync>`, coerce the pointer to that type before
+/// inserting it. Inserting an `Arc<Concrete>` instead registers `Arc<Concrete>`,
+/// even if `Concrete` implements `MyTrait`.
+///
+/// ```
+/// use dptree::di::DependencyMap;
+/// use std::sync::Arc;
+///
+/// trait MyTrait {}
+/// impl MyTrait for u16 {}
+///
+/// let data: Arc<dyn MyTrait + Send + Sync> = Arc::new(42_u16);
+/// let mut container = DependencyMap::new();
+/// container.insert(data);
+/// assert!(container.try_get::<Arc<dyn MyTrait + Send + Sync>>().is_some());
+/// assert!(container.try_get::<Arc<u16>>().is_none());
+/// ```
+///
 /// # Examples
 ///
 /// ```
